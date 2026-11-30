@@ -92,7 +92,7 @@ def build_adm_dot(adm, title, accent=None):
                   ranksep="0.30", bgcolor="white")
     g.set_edge_defaults(arrowhead="vee")
     cluster = pydot.Cluster(
-        "c", label=title, fontname="Arial", fontsize="15", style="rounded",
+        "c", label=title, fontname="Arial", fontsize="22", style="rounded",
         color=accent or "#BBBBBB", fontcolor=accent or "#222222", labeljust="l",
         penwidth="2.2" if accent else "1",
     )
@@ -167,9 +167,12 @@ def _abs(P, off, name):
     return off[0] + P["tx"] + cx, off[1] + P["ty"] + cy, r
 
 
-def _arc(x1, y1, x2, y2, y_top, color, width, dashed=True, marker="url(#ah)"):
+def _arc(x1, y1, x2, y2, y_top, color, width, dashed=True, marker="url(#ah)", y_top2=None):
+    """Cubic bezier arc. y_top2 lets the two control-point Ys differ (asymmetric arc)."""
+    if y_top2 is None:
+        y_top2 = y_top
     dash = ' stroke-dasharray="5,4"' if dashed else ""
-    return (f'<path d="M {x1:.1f} {y1:.1f} C {x1:.1f} {y_top:.1f} {x2:.1f} {y_top:.1f} '
+    return (f'<path d="M {x1:.1f} {y1:.1f} C {x1:.1f} {y_top:.1f} {x2:.1f} {y_top2:.1f} '
             f'{x2:.1f} {y2:.1f}" fill="none" stroke="{color}" stroke-width="{width}"'
             f'{dash} marker-end="{marker}"/>')
 
@@ -181,13 +184,15 @@ def _selfloop(x, y, r, color, marker="url(#ah)"):
             f'stroke="{color}" stroke-width="1.6" marker-end="{marker}"/>')
 
 
-def main(png_scale=2.0):
+def main(png_scale=3.0, include_init=True, out_stem="00_compact_map"):
     specs = [
         ("init", adm_initial, (), "Preconditions for Inventive Step", None),
         ("main", adm_main, (True, True), "Inventive Step ADM", None),
         ("sub1", sub_adm_1, ("feature",), "Sub-ADM 1  (per distinguishing feature)", SUB_RING["sub1"]),
-        ("sub2", sub_adm_2, ("problem",), "Sub-ADM 2  (per objective technical problem)", SUB_RING["sub2"]),
+        ("sub2", sub_adm_2, ("problem",), "Sub-ADM 2\n(per objective technical problem)", SUB_RING["sub2"]),
     ]
+    if not include_init:
+        specs = [s for s in specs if s[0] != "init"]
     P, roots, sub_fns = {}, {}, {}
     for key, f, args, title, accent in specs:
         dot, root_name, fns = build_adm_dot(f(*args), title, accent=accent)
@@ -195,10 +200,13 @@ def main(png_scale=2.0):
         roots[key] = root_name
         sub_fns[key] = fns
 
-    # ── wide tiling: the four ADMs in a single left->right row ────────────────
-    order = ["init", "main", "sub1", "sub2"]
-    ml, gap, y0 = 20, 44, 58
-    off, x = {}, ml
+    # ── horizontal layout: all ADMs in a single left->right row ──────────────
+    # With y0=120 the symmetric arc (y_top=40) stays above sub-ADM 1 throughout
+    # and naturally passes between the two sub-ADM 2 label lines on approach.
+    ml, gap, y0 = 20, 44, 120
+    off = {}
+    x = ml
+    order = (["init"] if include_init else []) + ["main", "sub1", "sub2"]
     for k in order:
         off[k] = (x, y0)
         x += P[k]["w"] + gap
@@ -208,37 +216,34 @@ def main(png_scale=2.0):
     parts = [f'<g transform="translate({off[k][0]},{off[k][1]})">{P[k]["group"]}</g>'
              for k in order]
 
-    # ── connection arrows (drawn in the top margin so they clear the boxes) ───
-    y_top = y0 - 30
+    # ── connection arrows ─────────────────────────────────────────────────────
+    y_top = y0 - 80   # stays above all cluster content while crossing sub-ADM 1
     arrows = []
-    # preconditions BOX -> inventive step BOX (straight arrow between the boxes)
-    iy = off["init"][1] + P["init"]["h"] / 2
-    ir = off["init"][0] + P["init"]["w"] - 4
-    ml_ = off["main"][0] + 4
-    arrows.append(f'<path d="M {ir:.1f} {iy:.1f} L {ml_:.1f} {iy:.1f}" fill="none" '
-                  f'stroke="#888888" stroke-width="2" marker-end="url(#ahg)"/>')
-    # main sub-ADM links -> sub-ADM roots: arcs only (self loop + instantiate +
-    # result), no text; the legend explains the purple edges.
+    if include_init:
+        iy = off["init"][1] + P["init"]["h"] / 2
+        ir = off["init"][0] + P["init"]["w"] - 4
+        ml_ = off["main"][0] + 4
+        arrows.append(f'<path d="M {ir:.1f} {iy:.1f} L {ml_:.1f} {iy:.1f}" fill="none" '
+                      f'stroke="#888888" stroke-width="2" marker-end="url(#ahg)"/>')
+
     for i, (name, fn) in enumerate(sub_fns["main"].items()):
         sub = "sub1" if "feat" in fn else "sub2"
-        yt = y_top - i * 20        # separate the two instantiate arcs vertically
+        yt = y_top - i * 28
         sx, sy, sr = _abs(P["main"], off["main"], name)
         tx_, ty_, _ = _abs(P[sub], off[sub], roots[sub])
         arrows.append(_selfloop(sx, sy, sr, COL["loop"]))
-        if sub == "sub1":  # adjacent on the right -> straight instantiate line
+        if sub == "sub1":
             arrows.append(
                 f'<path d="M {sx:.1f} {sy:.1f} L {tx_:.1f} {ty_:.1f}" fill="none" '
                 f'stroke="{COL["loop"]}" stroke-width="1.8" stroke-dasharray="5,4" '
                 f'marker-end="url(#ah)"/>')
-            # result: shallow bow *below* the straight line so it stays in the gap
-            # and doesn't ride up over the "Sub-ADM 1" title text
             arrows.append(_arc(tx_, ty_, sx, sy, (ty_ + sy) / 2 + 30, COL["loop"], 1.0))
         else:
+            # symmetric arc: clears sub-ADM 1 content and threads between sub-ADM 2 label lines
             arrows.append(_arc(sx, sy, tx_, ty_, yt, COL["loop"], 1.8))
             arrows.append(_arc(tx_, ty_, sx, sy, yt + 14, COL["loop"], 1.0))
 
-    # ── legend: tuck into the empty area below the (short) sub-ADMs, filling the
-    #    bottom-right whitespace left by the tall Inventive Step ADM ────────────
+    # ── legend below the sub-ADMs, in the whitespace left by the tall main ADM ─
     leg, lw, lh = make_legend_group()
     lx = off["sub1"][0]
     ly = y0 + max(P["sub1"]["h"], P["sub2"]["h"]) + 40
@@ -266,7 +271,7 @@ def main(png_scale=2.0):
         f'width="{canvas_w:.0f}pt" height="{canvas_h:.0f}pt" '
         f'viewBox="0 0 {canvas_w:.1f} {canvas_h:.1f}">{defs}{body}</svg>'
     )
-    svg_path = OUT / "00_compact_map.svg"
+    svg_path = OUT / f"{out_stem}.svg"
     svg_path.write_text(svg, encoding="utf-8")
     print("wrote", svg_path, f"({canvas_w:.0f}x{canvas_h:.0f})")
     png_path = svg_to_png(svg_path, scale=png_scale)
@@ -315,7 +320,7 @@ def _bar(cx, cy, color):
     return f'<rect x="{cx-12}" y="{cy-3}" width="24" height="6" rx="1" fill="{color}"/>'
 
 
-def _text(x, y, s, size=12, bold=False, color="#222222", anchor="start"):
+def _text(x, y, s, size=16, bold=False, color="#222222", anchor="start"):
     weight = ' font-weight="bold"' if bold else ""
     return (f'<text x="{x}" y="{y}" font-family="Arial, sans-serif" '
             f'font-size="{size}"{weight} fill="{color}" text-anchor="{anchor}">{s}</text>')
@@ -335,7 +340,7 @@ def _swatch(kind, color, ring, cx, cy):
 
 def make_legend_group():
     """Return (svg_markup, width, height) for a 2-column legend box."""
-    pad, row_h = 12, 25
+    pad, row_h = 12, 30
     colL, colR = pad, 322
     y_title, y_header, y0 = 22, 46, 68
 
@@ -359,9 +364,9 @@ def make_legend_group():
 
     el = [f'<rect x="1" y="1" width="{W-2}" height="{H-2}" rx="9" '
           f'fill="white" stroke="#999999" stroke-width="1"/>']
-    el.append(_text(colL + 2, y_title, "Legend", size=14, bold=True))
-    el.append(_text(colL + 2, y_header, "Node type", size=11, bold=True, color="#444444"))
-    el.append(_text(colR + 2, y_header, "Edge type", size=11, bold=True, color="#444444"))
+    el.append(_text(colL + 2, y_title, "Legend", size=18, bold=True))
+    el.append(_text(colL + 2, y_header, "Node type", size=14, bold=True, color="#444444"))
+    el.append(_text(colR + 2, y_header, "Edge type", size=14, bold=True, color="#444444"))
 
     for i, (kind, color, ring, text) in enumerate(left):
         cy = y0 + i * row_h
@@ -381,4 +386,6 @@ def _viewbox(svg):
 
 
 if __name__ == "__main__":
-    main()
+    main()  # README headline (with preconditions)
+    # JURIX paper version — no adm_initial / preconditions block
+    main(include_init=False, out_stem="00_compact_map_no_init")
